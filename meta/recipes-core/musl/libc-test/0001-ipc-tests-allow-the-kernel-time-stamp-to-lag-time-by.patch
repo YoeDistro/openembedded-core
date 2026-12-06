@@ -1,0 +1,97 @@
+From 58813f1cf16a5b4cc783ed57060727cbf1d5437f Mon Sep 17 00:00:00 2001
+From: Khem Raj <khem.raj@oss.qualcomm.com>
+Date: Sun, 6 Dec 2026 06:17:42 -0800
+Subject: [PATCH] ipc tests: allow the kernel time stamp to lag time() by a
+ second
+
+The kernel sets sem_ctime, msg_ctime, msg_stime, shm_ctime and
+shm_atime from ktime_get_real_seconds(), which only advances on a
+timer tick. time() can read the clock source directly (musl uses
+CLOCK_REALTIME), so right after a second boundary it can already
+return the new second while the stored time stamp still holds the
+previous one, and the "time stamp >= t" checks fail.
+
+On an arm64 host with HZ=250, comparing semget()'s sem_ctime with a
+CLOCK_REALTIME read taken just before it gave sem_ctime < t in 13752
+of 3000000 iterations (one 4 ms tick per second), and in none with
+CLOCK_REALTIME_COARSE. Under qemu this shows up as an occasional
+ipc_sem, ipc_msg or ipc_shm failure.
+
+Accept a time stamp one second before t.
+
+Upstream-Status: Pending
+
+Signed-off-by: Khem Raj <khem.raj@oss.qualcomm.com>
+---
+ src/functional/ipc_msg.c | 8 ++++----
+ src/functional/ipc_sem.c | 4 ++--
+ src/functional/ipc_shm.c | 8 ++++----
+ 3 files changed, 10 insertions(+), 10 deletions(-)
+
+diff --git a/src/functional/ipc_msg.c b/src/functional/ipc_msg.c
+index b243d6d..cfa8c74 100644
+--- a/src/functional/ipc_msg.c
++++ b/src/functional/ipc_msg.c
+@@ -63,8 +63,8 @@ static void snd()
+ 	EQ(qid_ds.msg_lrpid, 0, "got %d, want %d");
+ 	EQ((long long)qid_ds.msg_stime, 0, "got %lld, want %d");
+ 	EQ((long long)qid_ds.msg_rtime, 0, "got %lld, want %d");
+-	if (qid_ds.msg_ctime < t)
+-		t_error("qid_ds.msg_ctime >= t failed: got %lld, want >= %lld\n", (long long)qid_ds.msg_ctime, (long long)t);
++	if (qid_ds.msg_ctime < t-1)
++		t_error("qid_ds.msg_ctime >= t-1 failed: got %lld, want >= %lld\n", (long long)qid_ds.msg_ctime, (long long)t-1);
+ 	if (qid_ds.msg_ctime > t+5)
+ 		t_error("qid_ds.msg_ctime <= t+5 failed: got %lld, want <= %lld\n", (long long)qid_ds.msg_ctime, (long long)t+5);
+ 	if (qid_ds.msg_qbytes <= 0)
+@@ -75,8 +75,8 @@ static void snd()
+ 	T(msgctl(qid, IPC_STAT, &qid_ds));
+ 	EQ(qid_ds.msg_qnum, 1, "got %d, want %d");
+ 	EQ(qid_ds.msg_lspid, getpid(), "got %d, want %d");
+-	if (qid_ds.msg_stime < t)
+-		t_error("msg_stime is %lld want >= %lld\n", (long long)qid_ds.msg_stime, (long long)t);
++	if (qid_ds.msg_stime < t-1)
++		t_error("msg_stime is %lld want >= %lld\n", (long long)qid_ds.msg_stime, (long long)t-1);
+ 	if (qid_ds.msg_stime > t+5)
+ 		t_error("msg_stime is %lld want <= %lld\n", (long long)qid_ds.msg_stime, (long long)t+5);
+ }
+diff --git a/src/functional/ipc_sem.c b/src/functional/ipc_sem.c
+index 077ea5c..a49b34f 100644
+--- a/src/functional/ipc_sem.c
++++ b/src/functional/ipc_sem.c
+@@ -63,8 +63,8 @@ static void inc()
+ 	EQ(semid_ds.sem_perm.mode & 0x1ff, 0666, "got %o, want %o");
+ 	EQ(semid_ds.sem_nsems, 1, "got %d, want %d");
+ 	EQ((long long)semid_ds.sem_otime, 0, "got %lld, want %d");
+-	if (semid_ds.sem_ctime < t)
+-		t_error("semid_ds.sem_ctime >= t failed: got %lld, want >= %lld\n", (long long)semid_ds.sem_ctime, (long long)t);
++	if (semid_ds.sem_ctime < t-1)
++		t_error("semid_ds.sem_ctime >= t-1 failed: got %lld, want >= %lld\n", (long long)semid_ds.sem_ctime, (long long)t-1);
+ 	if (semid_ds.sem_ctime > t+5)
+ 		t_error("semid_ds.sem_ctime <= t+5 failed: got %lld, want <= %lld\n", (long long)semid_ds.sem_ctime, (long long)t+5);
+ 
+diff --git a/src/functional/ipc_shm.c b/src/functional/ipc_shm.c
+index e2374b8..61d41ce 100644
+--- a/src/functional/ipc_shm.c
++++ b/src/functional/ipc_shm.c
+@@ -61,8 +61,8 @@ static void set()
+ 	EQ((int)shmid_ds.shm_nattch, 0, "got %d, want %d");
+ 	EQ((long long)shmid_ds.shm_atime, 0, "got %lld, want %d");
+ 	EQ((long long)shmid_ds.shm_dtime, 0, "got %lld, want %d");
+-	if (shmid_ds.shm_ctime < t)
+-		t_error("shmid_ds.shm_ctime >= t failed: got %lld, want >= %lld\n", (long long)shmid_ds.shm_ctime, (long long)t);
++	if (shmid_ds.shm_ctime < t-1)
++		t_error("shmid_ds.shm_ctime >= t-1 failed: got %lld, want >= %lld\n", (long long)shmid_ds.shm_ctime, (long long)t-1);
+ 	if (shmid_ds.shm_ctime > t+5)
+ 		t_error("shmid_ds.shm_ctime <= t+5 failed: got %lld, want <= %lld\n", (long long)shmid_ds.shm_ctime, (long long)t+5);
+ 
+@@ -72,8 +72,8 @@ static void set()
+ 	T(shmctl(shmid, IPC_STAT, &shmid_ds));
+ 	EQ((int)shmid_ds.shm_nattch, 1, "got %d, want %d");
+ 	EQ(shmid_ds.shm_lpid, getpid(), "got %d, want %d");
+-	if (shmid_ds.shm_atime < t)
+-		t_error("shm_atime is %lld want >= %lld\n", (long long)shmid_ds.shm_atime, (long long)t);
++	if (shmid_ds.shm_atime < t-1)
++		t_error("shm_atime is %lld want >= %lld\n", (long long)shmid_ds.shm_atime, (long long)t-1);
+ 	if (shmid_ds.shm_atime > t+5)
+ 		t_error("shm_atime is %lld want <= %lld\n", (long long)shmid_ds.shm_atime, (long long)t+5);
+ 	strcpy(p, "test data");
