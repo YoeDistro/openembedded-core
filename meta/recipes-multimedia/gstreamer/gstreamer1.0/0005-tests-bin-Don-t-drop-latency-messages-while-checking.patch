@@ -1,0 +1,78 @@
+From 2aa163a1f9064f40ed3351c6efb5aec1250a0669 Mon Sep 17 00:00:00 2001
+From: Khem Raj <khem.raj@oss.qualcomm.com>
+Date: Thu, 17 Dec 2026 18:23:29 -0800
+Subject: [PATCH] tests: bin: Don't drop latency messages while checking state
+ changes
+
+test_children_state_change_order_flagged_sink and
+test_children_state_change_order_semi_sink sometimes hang forever in
+pop_latency() when the machine is loaded.
+
+The sink posts its latency message from the streaming thread after
+committing its state to PAUSED. If that thread is preempted after the
+async-done message, the main thread can post the src and pipeline
+READY->PAUSED state-changed messages first, so the latency message ends
+up after them on the bus. ASSERT_STATE_CHANGE_MSG polls only for
+STATE_CHANGED, and gst_bus_poll() drops every other message it pops, so
+the latency message is discarded. pop_latency() then waits for a message
+that will never come, and as the test case has no timeout, the test
+binary hangs.
+
+Accept latency messages while polling for state changes and record them
+in had_latency, the same way pop_state_changed() and pop_async_done()
+already do.
+
+Upstream-Status: Pending
+Signed-off-by: Khem Raj <khem.raj@oss.qualcomm.com>
+---
+ tests/check/gst/gstbin.c | 24 +++++++++++++++++++++++-
+ 1 file changed, 23 insertions(+), 1 deletion(-)
+
+diff --git a/tests/check/gst/gstbin.c b/tests/check/gst/gstbin.c
+index 8341d6e..35db379 100644
+--- a/tests/check/gst/gstbin.c
++++ b/tests/check/gst/gstbin.c
+@@ -923,13 +923,34 @@ GST_START_TEST (test_add_self)
+ GST_END_TEST;
+ 
+ 
++/* gst_bus_poll() drops all messages not in its mask. The sink posts its
++ * latency message from the streaming thread after committing its state, so it
++ * can land between the state-changed messages checked below. Record it in
++ * had_latency instead of dropping it, otherwise pop_latency() waits forever. */
++static GstMessage *
++poll_state_changed (GstBus * bus, gboolean * had_latency)
++{
++  GstMessage *msg;
++
++  while ((msg = gst_bus_poll (bus,
++              GST_MESSAGE_STATE_CHANGED | GST_MESSAGE_LATENCY, GST_SECOND))) {
++    if (GST_MESSAGE_TYPE (msg) == GST_MESSAGE_STATE_CHANGED)
++      break;
++    *had_latency = TRUE;
++    gst_message_unref (msg);
++  }
++
++  return msg;
++}
++
+ /* g_print ("%10s: %4d => %4d\n", GST_OBJECT_NAME (msg->src), old, new); */
+ 
++/* expects a gboolean had_latency in the calling scope */
+ #define ASSERT_STATE_CHANGE_MSG(bus,element,old_state,new_state,num)          \
+   {                                                                           \
+     GstMessage *msg;                                                          \
+     GstState old = 0, new = 0, pending = 0;                                   \
+-    msg = gst_bus_poll (bus, GST_MESSAGE_STATE_CHANGED, GST_SECOND);          \
++    msg = poll_state_changed (bus, &had_latency);                             \
+     fail_if (msg == NULL, "No state change message within 1 second (#"        \
+         G_STRINGIFY (num) ")");                                               \
+     gst_message_parse_state_changed (msg, &old, &new, &pending);              \
+@@ -1160,6 +1181,7 @@ GST_START_TEST (test_children_state_change_order_two_sink)
+   GstElement *src, *tee, *identity, *sink1, *sink2, *pipeline;
+   GstStateChangeReturn ret;
+   GstBus *bus;
++  gboolean had_latency = FALSE;
+ 
+   pipeline = gst_pipeline_new (NULL);
+   fail_unless (pipeline != NULL, "Could not create pipeline");
