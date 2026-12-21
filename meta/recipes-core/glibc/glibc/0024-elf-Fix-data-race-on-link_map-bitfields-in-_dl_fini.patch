@@ -1,0 +1,130 @@
+From 21237734930618b0f7269c4a5b0143ebf387a4be Mon Sep 17 00:00:00 2001
+From: Khem Raj <raj.khem@gmail.com>
+Date: Sun, 20 Dec 2026 00:13:21 -0800
+Subject: [PATCH] elf: Fix data race on link_map bitfields in _dl_fini
+ (BZ #35177)
+
+_dl_fini sorts the maps under GL(dl_load_lock), but releases the lock
+before calling the destructors.  _dl_call_fini then clears
+l_init_called without the lock.  l_init_called is a bitfield, so the
+store is a read-modify-write of the whole memory location, which also
+holds l_visited, l_map_used and l_map_done.  On aarch64 it is a 16-bit
+ldrh/and/strh sequence that covers l_visited.
+
+If another thread calls dlclose (or dlopen) at the same time, it sorts
+the maps of the namespace under the lock in _dl_sort_maps, and sets and
+clears l_visited of the same link maps.  _dl_call_fini can write back a
+stale l_visited value, and the depth-first search then skips a map or
+places it twice.  The process aborts with
+
+  Inconsistency detected by ld.so: dl-sort-maps.c: 229:
+  _dl_sort_maps_dfs: Assertion `rpo_head == rpo' failed!
+
+or with the `i < nmaps' assertion at line 281, and a map that is placed
+twice is written one element before the rpo array on the stack.  In the
+other direction, the store in the sorting thread can bring back
+l_init_called = 1 after _dl_call_fini cleared it, so a later dlclose
+could run the destructors of an object a second time.
+
+oneTBB triggers this: its worker threads are not joined at exit, and
+the last one calls dlclose while the main thread is in _dl_fini.
+
+Make l_init_called a separate bool member, so that clearing it does not
+touch other fields, and use relaxed MO for the two accesses without the
+lock.
+
+The destructor loop also decrements l_direct_opencount without the lock.
+That is left as it is: no failure has been traced to it.  Doing it under
+the lock after the loop makes exit hang when another thread is in a
+dlopen whose constructor does not return, and dropping it stops
+__libc_freeres from unloading modules.
+
+Tested on arm64 hardware with a program that forks children which call
+exit while three threads loop dlopen/dlclose of a library sharing 16
+dependencies with the main program: 15 aborts in 17266 exits with glibc
+2.44, 0 in 33168 with this patch.  A program whose destructor lets
+another thread enter a dlopen that never returns still exits.
+
+Bug: https://sourceware.org/bugzilla/show_bug.cgi?id=35177
+Upstream-Status: Pending
+
+AI-Generated: Uses Claude Code
+Signed-off-by: Khem Raj <raj.khem@gmail.com>
+---
+ elf/dl-call_fini.c |  6 ++++--
+ elf/dl-fini.c      | 3 ++-
+ include/link.h     |  9 ++++++++-
+ 3 files changed, 14 insertions(+), 4 deletions(-)
+
+diff --git a/elf/dl-call_fini.c b/elf/dl-call_fini.c
+index c970c9cff8..3b46bc590c 100644
+--- a/elf/dl-call_fini.c
++++ b/elf/dl-call_fini.c
+@@ -16,6 +16,7 @@
+    License along with the GNU C Library; if not, see
+    <https://www.gnu.org/licenses/>.  */
+ 
++#include <atomic.h>
+ #include <ldsodefs.h>
+ #include <sysdep.h>
+ 
+@@ -28,8 +29,9 @@ _dl_call_fini (void *closure_map)
+   if (__glibc_unlikely (GLRO(dl_debug_mask) & DL_DEBUG_IMPCALLS))
+     _dl_debug_printf ("\ncalling fini: %s [%lu]\n\n", map->l_name, map->l_ns);
+ 
+-  /* Make sure nothing happens if we are called twice.  */
+-  map->l_init_called = 0;
++  /* Make sure nothing happens if we are called twice.  _dl_fini calls
++     this function without GL(dl_load_lock).  */
++  atomic_store_relaxed (&map->l_init_called, false);
+ 
+   ElfW(Dyn) *fini_array = map->l_info[DT_FINI_ARRAY];
+   if (fini_array != NULL)
+diff --git a/elf/dl-fini.c b/elf/dl-fini.c
+index ff8d5adf48..e41364b5e1 100644
+--- a/elf/dl-fini.c
++++ b/elf/dl-fini.c
+@@ -18,6 +18,7 @@
+ 
+ #include <assert.h>
+ #include <string.h>
++#include <atomic.h>
+ #include <ldsodefs.h>
+ #include <elf-initfini.h>
+ 
+@@ -115,7 +116,7 @@ _dl_fini (void)
+ 	    {
+ 	      struct link_map *l = maps[i];
+ 
+-	      if (l->l_init_called)
++	      if (atomic_load_relaxed (&l->l_init_called))
+ 		{
+ 		  _dl_call_fini (l);
+ #ifdef SHARED
+diff --git a/include/link.h b/include/link.h
+index 8f851d2212..b6a7b0b6fd 100644
+--- a/include/link.h
++++ b/include/link.h
+@@ -180,7 +180,6 @@ struct link_map
+     unsigned int l_dt_relr_ref:1; /* Nonzero if GLIBC_ABI_DT_RELR is
+ 				     referenced.  */
+     unsigned int l_relocated:1;	/* Nonzero if object's relocations done.  */
+-    unsigned int l_init_called:1; /* Nonzero if DT_INIT function called.  */
+     unsigned int l_global:1;	/* Nonzero if object in _dl_global_scope.  */
+     unsigned int l_reserved:2;	/* Reserved for internal use.  */
+     unsigned int l_main_map:1;  /* Nonzero for the map of the main program.  */
+@@ -226,6 +225,14 @@ struct link_map
+     bool l_nodelete_active;
+     bool l_nodelete_pending;
+ 
++    /* Nonzero if DT_INIT function called.  Not a bitfield: _dl_fini
++       clears it without GL(dl_load_lock) (in _dl_call_fini) while
++       dlopen and dlclose in other threads may update the bitfields
++       above under the lock.  A store to a bitfield is a
++       read-modify-write of its whole memory location and could lose
++       those updates.  */
++    bool l_init_called;
++
+ #include <link_map.h>
+ 
+     /* Collected information about own RPATH directories.  */
