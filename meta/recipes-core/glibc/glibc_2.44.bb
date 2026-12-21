@@ -59,6 +59,7 @@ SRC_URI =  "${GLIBC_GIT_URI};branch=${SRCBRANCH};name=glibc \
            file://0020-fix-create-thread-failed-in-unprivileged-process-BZ-.patch \
            file://0022-Propagate-ffile-prefix-map-from-CFLAGS-to-ASFLAGS.patch \
            file://0023-malloc-Add-disable-malloc-default-thp-configure-opti.patch \
+           file://0024-elf-Fix-data-race-on-link_map-bitfields-in-_dl_fini.patch \
 "
 B = "${WORKDIR}/build-${TARGET_SYS}"
 
