@@ -1,0 +1,92 @@
+From 31453ea9777c3799d08536dc36463baf0719c1c4 Mon Sep 17 00:00:00 2001
+From: Khem Raj <khem.raj@oss.qualcomm.com>
+Date: Fri, 25 Dec 2026 01:19:49 -0800
+Subject: [PATCH] pseudo_client: Handle a server exiting during a shutdown
+ request
+
+"pseudo -S" fails with "server did not respond to shutdown query" when
+the server decides to exit, for example on its idle timeout, after the
+client has connected but before the server accepts the connection.
+This makes do_flush_pseudodb fail now and then on busy build hosts.
+
+Connect again if the request gets no answer: if that fails, the server
+is gone, which is what was asked for. Give up after three tries, as a
+running server can also drop a client when it is out of descriptors.
+
+A server killed in the same short window is now taken as offline too, as
+it already was when killed before the client connects.
+
+Tested by stopping the server with SIGSTOP, running "pseudo -S" and
+then sending the server SIGTERM and SIGCONT, and with make test.
+
+Upstream-Status: Pending
+
+AI-Generated: Uses Claude Code
+Signed-off-by: Khem Raj <khem.raj@oss.qualcomm.com>
+---
+ pseudo_client.c | 44 ++++++++++++++++++++++++++------------------
+ 1 file changed, 26 insertions(+), 18 deletions(-)
+
+diff --git a/pseudo_client.c b/pseudo_client.c
+index 44a6b88..75666a9 100644
+--- a/pseudo_client.c
++++ b/pseudo_client.c
+@@ -1641,8 +1641,9 @@ pseudo_client_flush(void) {
+ int
+ pseudo_client_shutdown(int wait_on_socket) {
+ 	pseudo_msg_t msg;
+-	pseudo_msg_t *ack;
++	pseudo_msg_t *ack = NULL;
+ 	char *pseudo_path;
++	int tries;
+ 
+ 	pseudo_debug(PDBGF_INVOKE, "attempting to shut down server.\n");
+ 	pseudo_path = pseudo_localstatedir_path(NULL);
+@@ -1669,23 +1670,30 @@ pseudo_client_shutdown(int wait_on_socket) {
+ 			exit(1);
+ 		}
+ 	}
+-	if (client_connect()) {
+-		pseudo_debug(PDBGF_INVOKE, "Pseudo server seems to be already offline.\n");
+-		return 0;
+-	}
+-	memset(&msg, 0, sizeof(pseudo_msg_t));
+-	msg.type = PSEUDO_MSG_SHUTDOWN;
+-	msg.op = OP_NONE;
+-	msg.client = getpid();
+-	pseudo_debug(PDBGF_CLIENT | PDBGF_SERVER, "sending shutdown request\n");
+-	if (pseudo_msg_send(connect_fd, &msg, 0, NULL)) {
+-		pseudo_debug(PDBGF_CLIENT | PDBGF_SERVER, "error requesting shutdown: %s\n", strerror(errno));
+-		return 1;
+-	}
+-	ack = pseudo_msg_receive(connect_fd);
+-	if (!ack) {
+-		pseudo_error("server did not respond to shutdown query.\n");
+-		return 1;
++	/* A server which is exiting drops connections it hasn't accepted
++	 * yet, so if the request gets no answer, connect again to find out
++	 * whether the server is still there.
++	 */
++	for (tries = 0; !ack; ++tries) {
++		if (tries == 3) {
++			pseudo_error("server did not respond to shutdown query.\n");
++			return 1;
++		}
++		if (client_connect()) {
++			pseudo_debug(PDBGF_INVOKE, "Pseudo server seems to be already offline.\n");
++			return 0;
++		}
++		memset(&msg, 0, sizeof(pseudo_msg_t));
++		msg.type = PSEUDO_MSG_SHUTDOWN;
++		msg.op = OP_NONE;
++		msg.client = getpid();
++		pseudo_debug(PDBGF_CLIENT | PDBGF_SERVER, "sending shutdown request\n");
++		if (pseudo_msg_send(connect_fd, &msg, 0, NULL))
++			pseudo_debug(PDBGF_CLIENT | PDBGF_SERVER, "error requesting shutdown: %s\n", strerror(errno));
++		else
++			ack = pseudo_msg_receive(connect_fd);
++		if (!ack)
++			client_disconnect();
+ 	}
+ 	if (ack->type != PSEUDO_MSG_ACK) {
+ 		pseudo_info("Server refused shutdown.  Remaining client fds: %d\n", ack->fd);
