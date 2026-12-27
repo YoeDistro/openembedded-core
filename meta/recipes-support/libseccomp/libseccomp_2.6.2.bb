@@ -11,6 +11,11 @@ SRCREV = "72d90906ebcc6a2706868d58404e10a3086ed142"
 
 SRC_URI = "git://github.com/seccomp/libseccomp.git;branch=release-2.6;protocol=https;tag=v${PV} \
            file://run-ptest \
+           file://0001-doc-add-riscv64-to-the-scmp_sys_resolver-1-manpage.patch \
+           file://0002-arch-validate-riscv64-by-default-in-arch-syscall-val.patch \
+           file://0003-tests-use-fsync-instead-of-fstatfs-in-06-sim-actions.patch \
+           file://0004-api-add-pseudo-syscall-numbers-for-syscalls-missing-.patch \
+           file://0005-arch-add-32-bit-RISC-V-support.patch \
            "
 
 inherit autotools pkgconfig ptest features_check

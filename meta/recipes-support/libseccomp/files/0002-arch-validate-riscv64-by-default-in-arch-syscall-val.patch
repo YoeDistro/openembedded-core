@@ -1,0 +1,27 @@
+From 27b70d7a34bdad887670e181ae1cf1ae3e18b2bc Mon Sep 17 00:00:00 2001
+From: Khem Raj <raj.khem@gmail.com>
+Date: Sat, 26 Dec 2026 14:57:46 -0800
+Subject: [PATCH 2/5] arch: validate riscv64 by default in
+ arch-syscall-validate
+
+The riscv64 ABI was missing from the list of architectures which are
+checked when arch-syscall-validate is run without the "-a" option.
+
+Upstream-Status: Submitted [https://github.com/seccomp/libseccomp/pull/327]
+Signed-off-by: Khem Raj <raj.khem@gmail.com>
+---
+ src/arch-syscall-validate | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/arch-syscall-validate b/src/arch-syscall-validate
+index 74d182c..edfa964 100755
+--- a/src/arch-syscall-validate
++++ b/src/arch-syscall-validate
+@@ -946,6 +946,7 @@ if [[ $opt_arches == "" ]]; then
+ 		mips mips64 mips64n32 \
+ 		parisc parisc64 \
+ 		ppc ppc64 \
++		riscv64 \
+ 		s390 s390x \
+ 		sh"
+ fi

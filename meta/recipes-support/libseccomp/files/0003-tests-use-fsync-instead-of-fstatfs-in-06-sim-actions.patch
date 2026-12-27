@@ -1,0 +1,71 @@
+From 7452853fa03c51db6c6476e2eb1130aa25ac846a Mon Sep 17 00:00:00 2001
+From: Khem Raj <raj.khem@gmail.com>
+Date: Sat, 26 Dec 2026 14:57:46 -0800
+Subject: [PATCH 3/5] tests: use fsync() instead of fstatfs() in 06-sim-actions
+
+The "all" tests in 06-sim-actions are run on the native architecture,
+but not every architecture provides fstatfs(), e.g. 32-bit RISC-V only
+has fstatfs64().  Use fsync() to test SCMP_ACT_KILL_PROCESS as it is
+available on all of the supported architectures, and update the x86 and
+x86_64 syscall ranges to match.
+
+Upstream-Status: Submitted [https://github.com/seccomp/libseccomp/pull/327]
+Signed-off-by: Khem Raj <raj.khem@gmail.com>
+---
+ tests/06-sim-actions.c     |  2 +-
+ tests/06-sim-actions.py    |  2 +-
+ tests/06-sim-actions.tests | 10 +++++-----
+ 3 files changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/tests/06-sim-actions.c b/tests/06-sim-actions.c
+index 56a60fd..78f7e6b 100644
+--- a/tests/06-sim-actions.c
++++ b/tests/06-sim-actions.c
+@@ -64,7 +64,7 @@ int main(int argc, char *argv[])
+ 	if (rc != 0)
+ 		goto out;
+ 
+-	rc = seccomp_rule_add(ctx, SCMP_ACT_KILL_PROCESS, SCMP_SYS(fstatfs), 0);
++	rc = seccomp_rule_add(ctx, SCMP_ACT_KILL_PROCESS, SCMP_SYS(fsync), 0);
+ 	if (rc != 0)
+ 		goto out;
+ 
+diff --git a/tests/06-sim-actions.py b/tests/06-sim-actions.py
+index 342bd91..04a73e1 100755
+--- a/tests/06-sim-actions.py
++++ b/tests/06-sim-actions.py
+@@ -38,7 +38,7 @@ def test(args):
+     f.add_rule(ERRNO(errno.EPERM), "write")
+     f.add_rule(TRAP, "close")
+     f.add_rule(TRACE(1234), "openat")
+-    f.add_rule(KILL_PROCESS, "fstatfs")
++    f.add_rule(KILL_PROCESS, "fsync")
+     return f
+ 
+ args = util.get_opt()
+diff --git a/tests/06-sim-actions.tests b/tests/06-sim-actions.tests
+index 2092c38..66cfba5 100644
+--- a/tests/06-sim-actions.tests
++++ b/tests/06-sim-actions.tests
+@@ -12,16 +12,16 @@ test type: bpf-sim
+ 06-sim-actions	all		write		1		0x856B008	N	N	N	N	ERRNO(1)
+ 06-sim-actions	all		close		4		N		N	N	N	N	TRAP
+ 06-sim-actions	all		openat		0		0x856B008	4	N	N	N	TRACE(1234)
+-06-sim-actions	all		fstatfs		4		0x856B008	N	N	N	N	KILL_PROCESS
++06-sim-actions	all		fsync		4		N		N	N	N	N	KILL_PROCESS
+ 06-sim-actions	all		rt_sigreturn	N		N		N	N	N	N	LOG
+ 06-sim-actions	x86		0-2		N		N		N	N	N	N	KILL
+-06-sim-actions	x86		7-99		N		N		N	N	N	N	KILL
+-06-sim-actions	x86		101-172		N		N		N	N	N	N	KILL
++06-sim-actions	x86		7-117		N		N		N	N	N	N	KILL
++06-sim-actions	x86		119-172		N		N		N	N	N	N	KILL
+ 06-sim-actions	x86		174-294		N		N		N	N	N	N	KILL
+ 06-sim-actions	x86		296-350		N		N		N	N	N	N	KILL
+ 06-sim-actions	x86_64		6-14		N		N		N	N	N	N	KILL
+-06-sim-actions	x86_64		16-137		N		N		N	N	N	N	KILL
+-06-sim-actions	x86_64		139-256		N		N		N	N	N	N	KILL
++06-sim-actions	x86_64		16-73		N		N		N	N	N	N	KILL
++06-sim-actions	x86_64		75-256		N		N		N	N	N	N	KILL
+ 06-sim-actions	x86_64		258-350		N		N		N	N	N	N	KILL
+ 
+ test type: bpf-sim-fuzz
