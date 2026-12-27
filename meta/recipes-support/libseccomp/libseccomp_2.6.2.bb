@@ -42,7 +42,7 @@ do_install_ptest() {
     for file in $(find ${S}/tests/* -executable -type f); do
         install $file ${D}/${PTEST_PATH}/tests
     done
-    for file in $(find ${S}/tests/*.tests -type f); do
+    for file in $(find ${S}/tests/*.tests ${S}/tests/*.py -type f); do
         install $file ${D}/${PTEST_PATH}/tests
     done
     for file in $(find ${B}/tests/* -executable -type f); do
