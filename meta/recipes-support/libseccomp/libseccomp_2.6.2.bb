@@ -29,6 +29,10 @@ PACKAGECONFIG[python] = "--enable-python, --disable-python, python3-cython-nativ
 
 DISABLE_STATIC = ""
 
+do_install:append() {
+    rm -f ${D}${PYTHON_SITEPACKAGES_DIR}/install_files.txt
+}
+
 do_compile_ptest() {
     oe_runmake -C tests check-build
 }
