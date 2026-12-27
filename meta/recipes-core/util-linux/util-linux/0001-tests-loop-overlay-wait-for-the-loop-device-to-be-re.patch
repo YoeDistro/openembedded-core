@@ -1,0 +1,47 @@
+From 2996422654bbbaa97743db8f23132d307aa83efe Mon Sep 17 00:00:00 2001
+From: Khem Raj <khem.raj@oss.qualcomm.com>
+Date: Sun, 27 Dec 2026 01:49:03 -0800
+Subject: [PATCH] tests: (loop-overlay) wait for the loop device to be released
+
+The test mounts the image again right after umount. If something else has
+the loop device open at that time, for example udev, it is only released
+later and the mount fails:
+
+  mount: ...: overlapping loop device exists for .../loop-overlay.img.
+
+Wait until no loop device is associated with the image.
+
+Upstream-Status: Pending
+Signed-off-by: Khem Raj <khem.raj@oss.qualcomm.com>
+---
+ tests/ts/libmount/loop-overlay | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/tests/ts/libmount/loop-overlay b/tests/ts/libmount/loop-overlay
+index 257ce8a..1decc95 100755
+--- a/tests/ts/libmount/loop-overlay
++++ b/tests/ts/libmount/loop-overlay
+@@ -41,11 +41,23 @@ dd if="$IMG" of="$IMG" oflag=append bs=1024k count=5 conv=notrunc &>/dev/null
+ [ -d "$TS_MOUNTPOINT-1" ] || mkdir -p $TS_MOUNTPOINT-1
+ [ -d "$TS_MOUNTPOINT-2" ] || mkdir -p $TS_MOUNTPOINT-2
+ 
++# The loop device is still busy after umount if something else, for example
++# udev, has it open.
++function wait_for_loop_release {
++	local i
++
++	for i in {1..100}; do
++		[ -z "$($TS_CMD_LOSETUP --associated "$IMG")" ] && return
++		sleep 0.1
++	done
++}
++
+ echo "second should fail" >>$TS_OUTPUT
+ $TS_CMD_MOUNT -oloop "$IMG" "$TS_MOUNTPOINT-1" >> $TS_OUTPUT 2>> $TS_ERRLOG
+ $TS_CMD_MOUNT -oloop,offset=$OFFSET "$IMG" "$TS_MOUNTPOINT-2" 2>&1 \
+        | sed 's/:.*:/: <target>/; s/for .*/for <source>/' >> $TS_OUTPUT
+ $TS_CMD_UMOUNT "$TS_MOUNTPOINT-1" >> $TS_OUTPUT 2>> $TS_ERRLOG
++wait_for_loop_release
+ 
+ echo "should succeed" >>$TS_OUTPUT
+ $TS_CMD_MOUNT -oloop,sizelimit=$OFFSET "$IMG" "$TS_MOUNTPOINT-1" >> $TS_OUTPUT 2>> $TS_ERRLOG

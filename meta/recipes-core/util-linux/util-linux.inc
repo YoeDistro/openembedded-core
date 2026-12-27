@@ -16,6 +16,7 @@ SRC_URI = "${KERNELORG_MIRROR}/linux/utils/util-linux/v${MAJOR_VERSION}/util-lin
            file://0001-tests-script-Disable-size-option-test.patch \
            file://0006-tests-lsfd-accept-rw-mode-for-mmap-ed-packet-socket-.patch \
            file://0001-tests-flock-increase-wait-for-flock-child-timeout.patch \
+           file://0001-tests-loop-overlay-wait-for-the-loop-device-to-be-re.patch \
            "
 
 SRC_URI[sha256sum] = "fbd62a100ab7bb8746ba0661255c3c48185b1e9021507c624da01fbc696330ec"
