@@ -13,9 +13,6 @@ ENABLE_BINARY_LOCALE_GENERATION ?= True
 LOCALE_UTF8_IS_DEFAULT ?= "1"
 LOCALE_UTF8_IS_DEFAULT:class-nativesdk = "0"
 
-# seccomp is not yet ported to rv32
-DISTRO_FEATURES_OPTED_OUT:append:riscv32 = " seccomp"
-
 # seccomp is not yet ported to ARC
 DISTRO_FEATURES_OPTED_OUT:append:arc = " seccomp"
 
