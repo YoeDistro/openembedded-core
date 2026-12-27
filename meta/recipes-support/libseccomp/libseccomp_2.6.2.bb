@@ -20,7 +20,7 @@ SRC_URI = "git://github.com/seccomp/libseccomp.git;branch=release-2.6;protocol=h
 
 inherit autotools pkgconfig ptest features_check
 
-inherit_defer ${@bb.utils.contains('PACKAGECONFIG', 'python', 'python3native', '', d)}
+inherit_defer ${@bb.utils.contains('PACKAGECONFIG', 'python', 'python3native python3targetconfig', '', d)}
 
 REQUIRED_DISTRO_FEATURES = "seccomp"
 
