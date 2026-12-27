@@ -1,0 +1,134 @@
+From 09445c122860882932958406db464e77890cc1d7 Mon Sep 17 00:00:00 2001
+From: Khem Raj <khem.raj@oss.qualcomm.com>
+Date: Sun, 27 Dec 2026 01:25:13 -0800
+Subject: [PATCH] seccomp-util: add riscv32
+
+libseccomp is gaining support for 32-bit RISC-V. Without an entry in
+seccomp_local_archs[] the filters are built for no architecture at all,
+so SystemCallFilter= and the other seccomp based settings are accepted
+but silently have no effect.
+
+Like arm, riscv32 only has mmap2(), and shmat() and socket() are not
+multiplexed. It has no _sysctl().
+
+Upstream-Status: Pending
+Signed-off-by: Khem Raj <khem.raj@oss.qualcomm.com>
+---
+ src/nspawn/nspawn-oci.c   |  3 +++
+ src/shared/seccomp-util.c | 25 ++++++++++++++++++++++---
+ src/test/test-seccomp.c   |  3 +++
+ 3 files changed, 28 insertions(+), 3 deletions(-)
+
+diff --git a/src/nspawn/nspawn-oci.c b/src/nspawn/nspawn-oci.c
+index 545f80f8..a6e1cab8 100644
+--- a/src/nspawn/nspawn-oci.c
++++ b/src/nspawn/nspawn-oci.c
+@@ -1602,6 +1602,9 @@ static int oci_seccomp_arch_from_string(const char *name, uint32_t *ret) {
+                 { "SCMP_ARCH_PPC",         SCMP_ARCH_PPC         },
+                 { "SCMP_ARCH_PPC64",       SCMP_ARCH_PPC64       },
+                 { "SCMP_ARCH_PPC64LE",     SCMP_ARCH_PPC64LE     },
++#ifdef SCMP_ARCH_RISCV32
++                { "SCMP_ARCH_RISCV32",     SCMP_ARCH_RISCV32     },
++#endif
+ #ifdef SCMP_ARCH_RISCV64
+                 { "SCMP_ARCH_RISCV64",     SCMP_ARCH_RISCV64     },
+ #endif
+diff --git a/src/shared/seccomp-util.c b/src/shared/seccomp-util.c
+index d6d61989..8b2a9e64 100644
+--- a/src/shared/seccomp-util.c
++++ b/src/shared/seccomp-util.c
+@@ -118,6 +118,8 @@ uint32_t seccomp_local_archs[] = {
+                 SCMP_ARCH_PPC64LE,     /* native */
+ #elif defined(__powerpc__)
+                 SCMP_ARCH_PPC,
++#elif defined(__riscv) && __riscv_xlen == 32 && defined(SCMP_ARCH_RISCV32)
++                SCMP_ARCH_RISCV32,
+ #elif defined(__riscv) && __riscv_xlen == 64 && defined(SCMP_ARCH_RISCV64)
+                 SCMP_ARCH_RISCV64,
+ #elif defined(__s390x__)
+@@ -174,6 +176,10 @@ const char* seccomp_arch_to_string(uint32_t c) {
+                 return "ppc64";
+         case SCMP_ARCH_PPC64LE:
+                 return "ppc64-le";
++#ifdef SCMP_ARCH_RISCV32
++        case SCMP_ARCH_RISCV32:
++                return "riscv32";
++#endif
+ #ifdef SCMP_ARCH_RISCV64
+         case SCMP_ARCH_RISCV64:
+                 return "riscv64";
+@@ -231,6 +237,10 @@ int seccomp_arch_from_string(const char *n, uint32_t *ret) {
+                 *ret = SCMP_ARCH_PPC64;
+         else if (streq(n, "ppc64-le"))
+                 *ret = SCMP_ARCH_PPC64LE;
++#ifdef SCMP_ARCH_RISCV32
++        else if (streq(n, "riscv32"))
++                *ret = SCMP_ARCH_RISCV32;
++#endif
+ #ifdef SCMP_ARCH_RISCV64
+         else if (streq(n, "riscv64"))
+                 *ret = SCMP_ARCH_RISCV64;
+@@ -1533,6 +1543,9 @@ int seccomp_protect_sysctl(void) {
+ #ifdef SCMP_ARCH_LOONGARCH64
+                            SCMP_ARCH_LOONGARCH64,
+ #endif
++#ifdef SCMP_ARCH_RISCV32
++                           SCMP_ARCH_RISCV32,
++#endif
+ #ifdef SCMP_ARCH_RISCV64
+                            SCMP_ARCH_RISCV64,
+ #endif
+@@ -1631,6 +1644,9 @@ int seccomp_restrict_address_families(Set *address_families, bool allow_list) {
+                 case SCMP_ARCH_MIPS64N32:
+                 case SCMP_ARCH_MIPSEL64:
+                 case SCMP_ARCH_MIPS64:
++#ifdef SCMP_ARCH_RISCV32
++                case SCMP_ARCH_RISCV32:
++#endif
+ #ifdef SCMP_ARCH_RISCV64
+                 case SCMP_ARCH_RISCV64:
+ #endif
+@@ -1902,7 +1918,7 @@ static int add_seccomp_syscall_filter(scmp_filter_ctx seccomp,
+ }
+ 
+ /* For known architectures, check that syscalls are indeed defined or not. */
+-#if defined(__x86_64__) || defined(__arm__) || defined(__aarch64__) || defined(__loongarch_lp64) || (defined(__riscv) && __riscv_xlen == 64)
++#if defined(__x86_64__) || defined(__arm__) || defined(__aarch64__) || defined(__loongarch_lp64) || defined(__riscv)
+ assert_cc(SCMP_SYS(shmget) > 0);
+ assert_cc(SCMP_SYS(shmat) > 0);
+ assert_cc(SCMP_SYS(shmdt) > 0);
+@@ -1949,7 +1965,10 @@ int seccomp_memory_deny_write_execute(void) {
+                         break;
+ 
+                 case SCMP_ARCH_ARM:
+-                        filter_syscall = SCMP_SYS(mmap2); /* arm has only mmap2 */
++#ifdef SCMP_ARCH_RISCV32
++                case SCMP_ARCH_RISCV32:
++#endif
++                        filter_syscall = SCMP_SYS(mmap2); /* arm and riscv32 have only mmap2 */
+                         shmat_syscall = SCMP_SYS(shmat);
+                         break;
+ 
+@@ -1968,7 +1987,7 @@ int seccomp_memory_deny_write_execute(void) {
+ 
+                 /* Please add more definitions here, if you port systemd to other architectures! */
+ 
+-#if !defined(__i386__) && !defined(__x86_64__) && !defined(__hppa__) && !defined(__hppa64__) && !defined(__powerpc__) && !defined(__powerpc64__) && !defined(__arm__) && !defined(__aarch64__) && !defined(__s390__) && !defined(__s390x__) && !(defined(__riscv) && __riscv_xlen == 64) && !defined(__loongarch_lp64)
++#if !defined(__i386__) && !defined(__x86_64__) && !defined(__hppa__) && !defined(__hppa64__) && !defined(__powerpc__) && !defined(__powerpc64__) && !defined(__arm__) && !defined(__aarch64__) && !defined(__s390__) && !defined(__s390x__) && !defined(__riscv) && !defined(__loongarch_lp64)
+ #warning "Consider adding the right mmap() syscall definitions here!"
+ #endif
+                 }
+diff --git a/src/test/test-seccomp.c b/src/test/test-seccomp.c
+index e0cd59ae..be4e8ca4 100644
+--- a/src/test/test-seccomp.c
++++ b/src/test/test-seccomp.c
+@@ -151,6 +151,9 @@ TEST(architecture_table) {
+                        "ppc\0"
+                        "ppc64\0"
+                        "ppc64-le\0"
++#ifdef SCMP_ARCH_RISCV32
++                       "riscv32\0"
++#endif
+ #ifdef SCMP_ARCH_RISCV64
+                        "riscv64\0"
+ #endif
