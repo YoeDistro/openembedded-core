@@ -1,0 +1,118 @@
+From 246244c88650dbd7faa4ea97090c9e4cb40817d9 Mon Sep 17 00:00:00 2001
+From: Khem Raj <khem.raj@oss.qualcomm.com>
+Date: Fri, 1 Jan 2027 13:32:18 -0800
+Subject: [PATCH] libopkg: flush stdout before running other programs
+
+opkg prints its messages with stdio and then starts package and
+intercept scripts, which inherit its stdout. A terminal is line
+buffered, so everything appears in order. A pipe or a file is fully
+buffered, and the output of a script overtakes the messages that opkg
+has printed before it:
+
+  postinst-output a
+  Installing a (1.0) on root.
+  Configuring a.
+
+When the buffer fills up, stdio writes it out wherever it happens to
+end, so the output of the next script can also land in the middle of a
+message. OpenEmbedded runs opkg like this to create images, and checks
+the log for lines starting with "warn". If "Configuring
+pam-plugin-warn." is cut in front of its last word, the image gets a
+warning about a line which only says "warn.".
+
+Flush stdout in xsystem() before starting the child. There is no need
+for fflush(NULL): stderr is unbuffered, and no other stream is shared
+with the child.
+
+Add a test which installs 120 packages with a postinst script, enough to
+fill the buffer more than once, and checks that the output of each
+script directly follows the message about its package.
+
+Upstream-Status: Submitted [https://lists.yoctoproject.org/g/opkg/message/263]
+AI-Generated: Claude Opus 5.6
+Signed-off-by: Khem Raj <khem.raj@oss.qualcomm.com>
+---
+ libopkg/xsystem.c                    |  5 +++++
+ tests/Makefile                       |  1 +
+ tests/core/55_script_output_order.py | 38 ++++++++++++++++++++++++++++++++++++
+ 3 files changed, 44 insertions(+)
+
+diff --git a/libopkg/xsystem.c b/libopkg/xsystem.c
+index d7cc31e..7c4a559 100644
+--- a/libopkg/xsystem.c
++++ b/libopkg/xsystem.c
+@@ -20,6 +20,7 @@
+ 
+ #include "config.h"
+ 
++#include <stdio.h>
+ #include <sys/types.h>
+ #include <sys/wait.h>
+ #include <unistd.h>
+@@ -41,6 +42,10 @@ int xsystem(const char *argv[])
+     pid_t pid;
+     int r;
+ 
++    /* The child writes to the same stdout: flush our pending messages first,
++     * so that they are not printed after, or in the middle of, its output. */
++    fflush(stdout);
++
+     pid = vfork();
+ 
+     switch (pid) {
+diff --git a/tests/Makefile b/tests/Makefile
+index 15d58fb..9bc7c81 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -45,6 +45,7 @@ REGRESSION_TESTS := core/01_install.py \
+ 		    core/43_add_ignore_recommends.py \
+ 		    core/44_search.py \
+ 		    core/45_install_preexisting.py \
++		    core/55_script_output_order.py \
+ 		    regress/issue26.py \
+ 		    regress/issue31.py \
+ 		    regress/issue32.py \
+diff --git a/tests/core/55_script_output_order.py b/tests/core/55_script_output_order.py
+new file mode 100644
+index 0000000..9aa39ca
+--- /dev/null
++++ b/tests/core/55_script_output_order.py
+@@ -0,0 +1,38 @@
++#! /usr/bin/env python3
++# SPDX-License-Identifier: GPL-2.0-only
++#
++# Verifies that the output of a package script directly follows the message
++# that opkg printed before it, when both go to the same pipe. Installs enough
++# packages to fill opkg's stdout buffer more than once, to check that script
++# output never lands in the middle of a message either.
++#
++
++import opk, cfg, opkgcl
++
++COUNT = 120
++
++opk.regress_init()
++
++names = ['script-output-order-{:03d}'.format(i) for i in range(COUNT)]
++o = opk.OpkGroup()
++for name in names:
++    pkg = opk.Opk(Package=name)
++    pkg.postinst = '#!/bin/sh\necho postinst-output {}\n'.format(name)
++    o.addOpk(pkg)
++o.write_opk()
++o.write_list()
++opkgcl.update()
++
++(status, output) = opkgcl.opkgcl('--force-postinstall install ' + ' '.join(names))
++if status != 0:
++    opk.fail('Installing the packages failed:\n' + output)
++lines = output.splitlines()
++
++for name in names:
++    message = 'Configuring {}.'.format(name)
++    script = 'postinst-output {}'.format(name)
++    for line in (message, script):
++        if lines.count(line) != 1:
++            opk.fail("Expected exactly one intact line '{}'.".format(line))
++    if lines.index(script) != lines.index(message) + 1:
++        opk.fail("'{}' does not directly follow '{}'.".format(script, message))
